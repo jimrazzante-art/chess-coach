@@ -1,38 +1,53 @@
 import html
+import shutil
 from pathlib import Path
 from datetime import datetime
 
 import requests
+import chess
+
+import chess_feedback_bot as coach
 
 
 # ============================================================
 # CLOUD CHESS COACH
 #
-# Initial cloud test:
-#   1. Connect to Chess.com
-#   2. Find newest completed game
-#   3. Generate site/index.html
+# Phase 6.1
 #
-# No Stockfish yet.
+# Chess.com
+#     ↓
+# GitHub Actions
+#     ↓
+# Stockfish
+#     ↓
+# Phase 4.2 coaching analysis
+#     ↓
+# Individual HTML report
+#     ↓
+# Mobile homepage
 # ============================================================
 
 
-USERNAME = "Uncle_Robot"
+USERNAME = coach.USERNAME
 
 BASE_URL = "https://api.chess.com/pub"
 
 SITE_FOLDER = Path("site")
+
+GAMES_FOLDER = SITE_FOLDER / "games"
+
 INDEX_FILE = SITE_FOLDER / "index.html"
 
 
 # ============================================================
-# CHESS.COM API
+# CHESS.COM
 # ============================================================
 
 def get_json(url):
 
     headers = {
-        "User-Agent": "PersonalChessCoach/1.0"
+        "User-Agent":
+            "PersonalChessCoach/2.0"
     }
 
     response = requests.get(
@@ -46,16 +61,18 @@ def get_json(url):
     return response.json()
 
 
-def get_latest_archive():
+def get_latest_game():
 
-    url = (
+    archive_url = (
         f"{BASE_URL}/player/"
         f"{USERNAME}/games/archives"
     )
 
-    data = get_json(url)
+    archive_data = get_json(
+        archive_url
+    )
 
-    archives = data.get(
+    archives = archive_data.get(
         "archives",
         []
     )
@@ -63,192 +80,229 @@ def get_latest_archive():
     if not archives:
 
         raise ValueError(
-            f"No Chess.com game archives "
-            f"found for {USERNAME}."
+            "No Chess.com archives found."
         )
 
-    return archives[-1]
+    latest_archive = archives[-1]
 
-
-def get_latest_game():
-
-    archive_url = get_latest_archive()
-
-    data = get_json(
-        archive_url
+    game_data = get_json(
+        latest_archive
     )
 
-    games = data.get(
+    games = game_data.get(
         "games",
         []
     )
-
-    if not games:
-
-        raise ValueError(
-            "No games were found in "
-            "the latest Chess.com archive."
-        )
 
     for game in reversed(games):
 
         if (
             game.get("end_time")
-            and game.get("pgn")
+            and
+            game.get("pgn")
         ):
 
             return game
 
     raise ValueError(
-        "No completed game with PGN "
-        "was found."
+        "No completed game found."
     )
 
 
 # ============================================================
-# PLAYER INFORMATION
+# GAME ID
 # ============================================================
 
-def get_player_color(game):
+def get_game_id(game):
 
-    white_name = (
-        game
-        .get("white", {})
-        .get("username", "")
+    game_url = game.get(
+        "url",
+        ""
     )
 
-    black_name = (
-        game
-        .get("black", {})
-        .get("username", "")
-    )
+    if game_url:
 
-    if (
-        white_name.lower()
-        == USERNAME.lower()
-    ):
-
-        return "White"
-
-    if (
-        black_name.lower()
-        == USERNAME.lower()
-    ):
-
-        return "Black"
-
-    return "Unknown"
-
-
-def get_opponent(game):
-
-    player_color = get_player_color(
-        game
-    )
-
-    if player_color == "White":
-
-        return game.get(
-            "black",
-            {}
+        return (
+            game_url
+            .rstrip("/")
+            .split("/")[-1]
         )
 
-    if player_color == "Black":
-
-        return game.get(
-            "white",
-            {}
+    return str(
+        game.get(
+            "end_time",
+            "unknown"
         )
-
-    return {}
-
-
-def get_player(game):
-
-    player_color = get_player_color(
-        game
-    )
-
-    if player_color == "White":
-
-        return game.get(
-            "white",
-            {}
-        )
-
-    if player_color == "Black":
-
-        return game.get(
-            "black",
-            {}
-        )
-
-    return {}
-
-
-# ============================================================
-# RESULT
-# ============================================================
-
-def readable_result(result):
-
-    result_map = {
-
-        "win":
-            "Win",
-
-        "checkmated":
-            "Checkmated",
-
-        "timeout":
-            "Lost on time",
-
-        "resigned":
-            "Resigned",
-
-        "stalemate":
-            "Draw by stalemate",
-
-        "agreed":
-            "Draw",
-
-        "repetition":
-            "Draw by repetition",
-
-        "insufficient":
-            "Draw by insufficient material",
-
-        "50move":
-            "Draw by 50-move rule"
-    }
-
-    return result_map.get(
-        result,
-        result.replace("_", " ").title()
     )
 
 
 # ============================================================
-# GENERATE HOMEPAGE
+# STOCKFISH
 # ============================================================
 
-def build_homepage(game):
+def find_stockfish():
+
+    stockfish_path = shutil.which(
+        "stockfish"
+    )
+
+    if stockfish_path:
+
+        return stockfish_path
+
+    possible_paths = [
+
+        "/usr/games/stockfish",
+
+        "/usr/bin/stockfish"
+    ]
+
+    for path in possible_paths:
+
+        if Path(path).exists():
+
+            return path
+
+    raise FileNotFoundError(
+        "Stockfish executable "
+        "could not be found."
+    )
+
+
+# ============================================================
+# ANALYZE GAME + BUILD PHASE 4 REPORT
+# ============================================================
+
+def build_game_report(
+    game_data,
+    stockfish_path
+):
+
+    print(
+        "Parsing PGN..."
+    )
+
+    game = coach.parse_pgn(
+        game_data["pgn"]
+    )
+
+    player_color = (
+        coach.determine_player_color(
+            game_data
+        )
+    )
+
+    print(
+        "Starting Stockfish..."
+    )
+
+    engine = (
+        chess.engine
+        .SimpleEngine
+        .popen_uci(
+            stockfish_path
+        )
+    )
+
+    try:
+
+        print(
+            "Running coaching analysis..."
+        )
+
+        moments = coach.analyze_game(
+            game,
+            engine,
+            player_color
+        )
+
+    finally:
+
+        engine.quit()
+
+    print(
+        "Building Phase 4 report..."
+    )
+
+    report_html = coach.build_report(
+        game_data,
+        moments,
+        player_color
+    )
+
+    game_id = get_game_id(
+        game_data
+    )
+
+    GAMES_FOLDER.mkdir(
+        parents=True,
+        exist_ok=True
+    )
+
+    report_path = (
+        GAMES_FOLDER
+        / f"{game_id}.html"
+    )
+
+    report_path.write_text(
+        report_html,
+        encoding="utf-8"
+    )
+
+    return (
+        game_id,
+        report_path,
+        moments
+    )
+
+
+# ============================================================
+# HOMEPAGE
+# ============================================================
+
+def build_homepage(
+    game_data,
+    game_id,
+    moments
+):
 
     SITE_FOLDER.mkdir(
         exist_ok=True
     )
 
-    player = get_player(
-        game
+    player_color = (
+        coach.determine_player_color(
+            game_data
+        )
     )
 
-    opponent = get_opponent(
-        game
-    )
+    if player_color == chess.WHITE:
 
-    player_color = get_player_color(
-        game
-    )
+        player = game_data.get(
+            "white",
+            {}
+        )
+
+        opponent = game_data.get(
+            "black",
+            {}
+        )
+
+        color_name = "White"
+
+    else:
+
+        player = game_data.get(
+            "black",
+            {}
+        )
+
+        opponent = game_data.get(
+            "white",
+            {}
+        )
+
+        color_name = "Black"
 
     opponent_name = opponent.get(
         "username",
@@ -265,38 +319,69 @@ def build_homepage(game):
         "?"
     )
 
-    result = readable_result(
+    result_text = (
         player.get(
             "result",
-            "unknown"
+            "Unknown"
         )
+        .replace("_", " ")
+        .title()
     )
 
-    game_url = game.get(
-        "url",
-        "#"
-    )
-
-    time_control = game.get(
-        "time_control",
-        "Unknown"
-    )
-
-    end_time = game.get(
+    end_time = game_data.get(
         "end_time"
     )
 
     if end_time:
 
-        finished = datetime.fromtimestamp(
-            end_time
-        ).strftime(
-            "%B %d, %Y at %I:%M %p UTC"
+        finished = (
+            datetime
+            .fromtimestamp(
+                end_time
+            )
+            .strftime(
+                "%B %d, %Y"
+            )
         )
 
     else:
 
         finished = "Unknown"
+
+    # --------------------------------------------------------
+    # ERROR COUNTS
+    # --------------------------------------------------------
+
+    inaccuracies = sum(
+        1
+        for moment in moments
+        if (
+            moment["classification"]
+            == "INACCURACY"
+        )
+    )
+
+    mistakes = sum(
+        1
+        for moment in moments
+        if (
+            moment["classification"]
+            == "MISTAKE"
+        )
+    )
+
+    blunders = sum(
+        1
+        for moment in moments
+        if (
+            moment["classification"]
+            == "BLUNDER"
+        )
+    )
+
+    report_url = (
+        f"games/{game_id}.html"
+    )
 
     page = f"""
 <!DOCTYPE html>
@@ -305,306 +390,481 @@ def build_homepage(game):
 
 <head>
 
-    <meta charset="UTF-8">
+<meta charset="UTF-8">
 
-    <meta
-        name="viewport"
-        content="width=device-width, initial-scale=1.0"
-    >
+<meta
+    name="viewport"
+    content="width=device-width, initial-scale=1.0"
+>
 
-    <title>
-        My Chess Coach
-    </title>
+<title>
+    My Chess Coach
+</title>
 
-    <style>
 
-        :root {{
-            --page: #eef2f6;
-            --card: #ffffff;
-            --text: #17212b;
-            --muted: #647180;
-            --blue: #215d91;
-            --green: #157347;
-            --line: #d8e0e8;
-        }}
+<style>
 
-        * {{
-            box-sizing: border-box;
-        }}
+:root {{
+    --page: #eef2f6;
+    --card: #ffffff;
+    --text: #17212b;
+    --muted: #647180;
+    --blue: #215d91;
+    --green: #157347;
+    --orange: #b54708;
+    --red: #b42318;
+    --line: #d8e0e8;
+}}
 
-        body {{
-            margin: 0;
-            padding: 18px;
-            background: var(--page);
-            color: var(--text);
-            font-family:
-                "Segoe UI",
-                Arial,
-                sans-serif;
-        }}
+* {{
+    box-sizing: border-box;
+}}
 
-        .page {{
-            max-width: 760px;
-            margin: 20px auto;
-        }}
+body {{
+    margin: 0;
+    padding: 16px;
 
-        .hero {{
-            padding: 28px;
-            color: white;
-            border-radius: 18px;
-            background:
-                linear-gradient(
-                    135deg,
-                    #142c4c,
-                    #235d8c
-                );
-        }}
+    background:
+        var(--page);
 
-        .hero h1 {{
-            margin: 0 0 8px;
-            font-size: 36px;
-        }}
+    color:
+        var(--text);
 
-        .hero p {{
-            margin: 0;
-            color: #dceaf5;
-        }}
+    font-family:
+        "Segoe UI",
+        Arial,
+        sans-serif;
+}}
 
-        .card {{
-            margin-top: 18px;
-            padding: 22px;
-            border-radius: 16px;
-            background: var(--card);
-            box-shadow:
-                0 8px 25px
-                rgba(24,39,58,.08);
-        }}
+.page {{
+    max-width: 760px;
 
-        .eyebrow {{
-            color: var(--blue);
-            font-size: 12px;
-            font-weight: 800;
-            letter-spacing: .1em;
-            text-transform: uppercase;
-        }}
+    margin:
+        20px auto;
+}}
 
-        h2 {{
-            margin: 4px 0 16px;
-        }}
+.hero {{
+    padding: 28px;
 
-        .opponent {{
-            font-size: 24px;
-            font-weight: 800;
-        }}
+    color: white;
 
-        .rating {{
-            color: var(--muted);
-            font-weight: 500;
-        }}
+    border-radius: 18px;
 
-        .result {{
-            display: inline-block;
-            margin-top: 12px;
-            padding: 6px 10px;
-            color: white;
-            border-radius: 999px;
-            background: var(--green);
-            font-size: 13px;
-            font-weight: 800;
-        }}
+    background:
+        linear-gradient(
+            135deg,
+            #142c4c,
+            #235d8c
+        );
+}}
 
-        .details {{
-            margin-top: 18px;
-            border-top:
-                1px solid var(--line);
-        }}
+.hero h1 {{
+    margin:
+        0 0 8px;
 
-        .detail {{
-            display: flex;
-            justify-content: space-between;
-            gap: 15px;
-            padding: 10px 0;
-            border-bottom:
-                1px solid var(--line);
-        }}
+    font-size:
+        clamp(
+            30px,
+            8vw,
+            44px
+        );
+}}
 
-        .detail span {{
-            color: var(--muted);
-        }}
+.hero p {{
+    margin: 0;
 
-        .button {{
-            display: block;
-            margin-top: 20px;
-            padding: 14px;
-            color: white;
-            text-align: center;
-            text-decoration: none;
-            border-radius: 10px;
-            background: var(--blue);
-            font-weight: 800;
-        }}
+    color:
+        #dceaf5;
+}}
 
-        .status {{
-            margin-top: 18px;
-            padding: 15px;
-            border-left:
-                5px solid var(--green);
-            border-radius: 8px;
-            background: #edf9f2;
-        }}
+.card {{
+    margin-top: 18px;
 
-        @media (
-            max-width: 500px
-        ) {{
+    padding: 22px;
 
-            body {{
-                padding: 10px;
-            }}
+    border-radius: 16px;
 
-            .hero {{
-                padding: 22px;
-            }}
+    background:
+        var(--card);
 
-            .hero h1 {{
-                font-size: 30px;
-            }}
+    box-shadow:
+        0 8px 25px
+        rgba(24,39,58,.08);
+}}
 
-            .detail {{
-                flex-direction: column;
-                gap: 2px;
-            }}
+.eyebrow {{
+    color:
+        var(--blue);
 
-        }}
+    font-size:
+        12px;
 
-    </style>
+    font-weight:
+        800;
+
+    letter-spacing:
+        .1em;
+
+    text-transform:
+        uppercase;
+}}
+
+h2 {{
+    margin:
+        4px 0 4px;
+
+    font-size: 28px;
+}}
+
+.rating {{
+    color:
+        var(--muted);
+}}
+
+.summary {{
+    display: grid;
+
+    grid-template-columns:
+        repeat(
+            3,
+            1fr
+        );
+
+    gap: 8px;
+
+    margin-top: 18px;
+}}
+
+.metric {{
+    padding: 12px;
+
+    text-align: center;
+
+    border-radius: 10px;
+
+    background:
+        #f7f9fb;
+}}
+
+.metric strong {{
+    display: block;
+
+    font-size: 25px;
+}}
+
+.metric span {{
+    color:
+        var(--muted);
+
+    font-size: 11px;
+
+    text-transform:
+        uppercase;
+}}
+
+.inaccuracy strong {{
+    color:
+        var(--orange);
+}}
+
+.mistake strong,
+.blunder strong {{
+    color:
+        var(--red);
+}}
+
+.details {{
+    margin-top: 18px;
+
+    border-top:
+        1px solid
+        var(--line);
+}}
+
+.detail {{
+    display: flex;
+
+    justify-content:
+        space-between;
+
+    gap: 14px;
+
+    padding:
+        10px 0;
+
+    border-bottom:
+        1px solid
+        var(--line);
+}}
+
+.detail span {{
+    color:
+        var(--muted);
+}}
+
+.button {{
+    display: block;
+
+    margin-top: 20px;
+
+    padding: 15px;
+
+    color: white;
+
+    text-align: center;
+
+    text-decoration: none;
+
+    border-radius: 10px;
+
+    background:
+        var(--blue);
+
+    font-weight:
+        800;
+}}
+
+.secondary {{
+    background:
+        #425466;
+}}
+
+.status {{
+    margin-top: 18px;
+
+    padding: 14px;
+
+    border-left:
+        5px solid
+        var(--green);
+
+    border-radius: 8px;
+
+    background:
+        #edf9f2;
+}}
+
+@media (
+    max-width: 520px
+) {{
+
+    body {{
+        padding: 9px;
+    }}
+
+    .hero,
+    .card {{
+        padding: 19px;
+    }}
+
+    .detail {{
+        flex-direction:
+            column;
+
+        gap: 2px;
+    }}
+
+}}
+
+</style>
 
 </head>
 
 
 <body>
 
-    <main class="page">
-
-        <header class="hero">
-
-            <h1>
-                My Chess Coach
-            </h1>
-
-            <p>
-                Personal post-game analysis
-                and learning tracker.
-            </p>
-
-        </header>
+<main class="page">
 
 
-        <section class="card">
+<header class="hero">
 
-            <div class="eyebrow">
-                Latest completed game
-            </div>
+    <h1>
+        My Chess Coach
+    </h1>
 
-            <h2>
-                vs.
-                {html.escape(str(opponent_name))}
-            </h2>
+    <p>
+        Your post-game analysis
+        is ready.
+    </p>
 
-            <div class="opponent">
-
-                {html.escape(str(opponent_name))}
-
-                <span class="rating">
-                    ({html.escape(str(opponent_rating))})
-                </span>
-
-            </div>
-
-            <div class="result">
-                {html.escape(result)}
-            </div>
+</header>
 
 
-            <div class="details">
-
-                <div class="detail">
-
-                    <span>
-                        Your color
-                    </span>
-
-                    <strong>
-                        {html.escape(player_color)}
-                    </strong>
-
-                </div>
+<section class="card">
 
 
-                <div class="detail">
-
-                    <span>
-                        Your rating
-                    </span>
-
-                    <strong>
-                        {html.escape(str(player_rating))}
-                    </strong>
-
-                </div>
+<div class="eyebrow">
+    Latest analyzed game
+</div>
 
 
-                <div class="detail">
-
-                    <span>
-                        Time control
-                    </span>
-
-                    <strong>
-                        {html.escape(str(time_control))}
-                    </strong>
-
-                </div>
+<h2>
+    vs.
+    {html.escape(
+        str(
+            opponent_name
+        )
+    )}
+</h2>
 
 
-                <div class="detail">
+<div class="rating">
 
-                    <span>
-                        Finished
-                    </span>
+    Your rating:
+    {html.escape(
+        str(
+            player_rating
+        )
+    )}
 
-                    <strong>
-                        {html.escape(finished)}
-                    </strong>
+    ·
 
-                </div>
+    Opponent:
+    {html.escape(
+        str(
+            opponent_rating
+        )
+    )}
 
-            </div>
-
-
-            <a
-                class="button"
-                href="{html.escape(game_url)}"
-            >
-                Open Game on Chess.com
-            </a>
+</div>
 
 
-            <div class="status">
+<div class="summary">
 
-                <strong>
-                    Chess.com cloud connection successful.
-                </strong>
 
-                <br>
+<div class="metric inaccuracy">
 
-                Stockfish analysis will be added
-                in the next stage.
+    <strong>
+        {inaccuracies}
+    </strong>
 
-            </div>
+    <span>
+        Inaccuracies
+    </span>
 
-        </section>
+</div>
 
-    </main>
+
+<div class="metric mistake">
+
+    <strong>
+        {mistakes}
+    </strong>
+
+    <span>
+        Mistakes
+    </span>
+
+</div>
+
+
+<div class="metric blunder">
+
+    <strong>
+        {blunders}
+    </strong>
+
+    <span>
+        Blunders
+    </span>
+
+</div>
+
+
+</div>
+
+
+<div class="details">
+
+
+<div class="detail">
+
+    <span>
+        Color
+    </span>
+
+    <strong>
+        {color_name}
+    </strong>
+
+</div>
+
+
+<div class="detail">
+
+    <span>
+        Result
+    </span>
+
+    <strong>
+        {html.escape(
+            result_text
+        )}
+    </strong>
+
+</div>
+
+
+<div class="detail">
+
+    <span>
+        Date
+    </span>
+
+    <strong>
+        {html.escape(
+            finished
+        )}
+    </strong>
+
+</div>
+
+
+</div>
+
+
+<a
+    class="button"
+    href="{html.escape(
+        report_url
+    )}"
+>
+    View Coaching Report
+</a>
+
+
+<a
+    class="button secondary"
+    href="{html.escape(
+        game_data.get(
+            "url",
+            "#"
+        )
+    )}"
+>
+    Open Original Game
+</a>
+
+
+<div class="status">
+
+    <strong>
+        Cloud Stockfish analysis complete.
+    </strong>
+
+    <br>
+
+    The report was generated
+    automatically by your
+    post-game coach.
+
+</div>
+
+
+</section>
+
+
+</main>
 
 </body>
 
@@ -624,33 +884,53 @@ def build_homepage(game):
 def main():
 
     print(
-        "Cloud Chess Coach"
+        "Cloud Chess Coach Phase 6.1"
+    )
+
+    game_data = (
+        get_latest_game()
+    )
+
+    game_id = get_game_id(
+        game_data
     )
 
     print(
-        "Connecting to Chess.com..."
+        "Game ID:",
+        game_id
     )
 
-    game = get_latest_game()
-
-    opponent = get_opponent(
-        game
+    stockfish_path = (
+        find_stockfish()
     )
 
     print(
-        "Latest game found against:",
-        opponent.get(
-            "username",
-            "Unknown"
-        )
+        "Stockfish:",
+        stockfish_path
+    )
+
+    (
+        game_id,
+        report_path,
+        moments
+    ) = build_game_report(
+        game_data,
+        stockfish_path
     )
 
     build_homepage(
-        game
+        game_data,
+        game_id,
+        moments
     )
 
     print(
-        "site/index.html generated successfully."
+        "Report created:",
+        report_path
+    )
+
+    print(
+        "Homepage updated."
     )
 
 
