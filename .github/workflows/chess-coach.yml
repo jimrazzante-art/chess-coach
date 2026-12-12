@@ -33,7 +33,14 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: Generate Chess Coach site
+      - name: Install Stockfish
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y stockfish
+          which stockfish || true
+          ls -l /usr/games/stockfish || true
+
+      - name: Generate Chess Coach reports
         run: |
           python cloud_coach.py
 
